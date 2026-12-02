@@ -7,7 +7,6 @@ using BetterMountRoulette.Util;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Components;
-using Dalamud.Interface.Utility;
 
 using System;
 using System.Collections.Generic;
@@ -149,7 +148,7 @@ internal sealed class MountGroupPage
 
     private void DrawNameFilter()
     {
-        ImGui.SetNextItemWidth(ImGuiHelpers.GlobalScale * 250);
+        ImGui.SetNextItemWidth(ControlHelper.FontScaled(250));
         if (ImGui.InputTextWithHint("###nameFilter"u8, "搜尋名稱…"u8, ref _rawNameFilter, 100))
         {
             _nameFilter = _rawNameFilter.Trim();
@@ -167,7 +166,7 @@ internal sealed class MountGroupPage
 
     private void DrawSelectionFilter()
     {
-        ImGui.SetNextItemWidth(ImGuiHelpers.GlobalScale * 100);
+        ImGui.SetNextItemWidth(ControlHelper.FontScaled(100));
         if (ImGui.BeginCombo("##selectionFilter"u8, SelectionFilterText(_selectionFilter)))
         {
             ComboItem(SelectionFilter.All, ref _selectionFilter);
@@ -473,7 +472,8 @@ internal sealed class MountGroupPage
         }
 
         ImGui.SameLine();
-        ImGui.BeginDisabled(!characterConfig.HasNonDefaultGroups);
+        bool deleteDisabled = !characterConfig.HasNonDefaultGroups;
+        ImGui.BeginDisabled(deleteDisabled);
         if (ImGui.Button("刪除"))
         {
             _plugin.WindowManager.Confirm(
@@ -484,6 +484,10 @@ internal sealed class MountGroupPage
         }
 
         ImGui.EndDisabled();
+        if (deleteDisabled)
+        {
+            ControlHelper.Tooltip("至少要保留一個群組，只剩一個時不能刪除。"u8);
+        }
 
         return characterConfig.GetMountGroup(_currentMountGroup)!;
 

@@ -10,6 +10,7 @@ using Dalamud.Bindings.ImGui;
 using Lumina.Excel.Sheets;
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Numerics;
 
@@ -21,9 +22,18 @@ internal sealed class ConfigWindow : Window
     private readonly CharacterManagementRenderer _charManagementRenderer;
     private float _windowMinWidth;
 
+    // The ### part is the ImGui ID, so position and Dalamud presets stay put when the character name changes.
+    private const string BASE_TITLE = "Better Mount Roulette 設定";
+    private const string WINDOW_ID = "###BetterMountRouletteConfig";
+    private static readonly Vector4 WarningColor = new(1f, 0.75f, 0.2f, 1f);
+
+    private CharacterConfig? _titleOwner;
+    private readonly EmptyGroupCheck _groundCheck = new();
+    private readonly EmptyGroupCheck _flyingCheck = new();
+
     private static (uint RowId, string Name)[]? _mainCommands;
 
-    public ConfigWindow(BetterMountRoulettePlugin plugin, PluginServices services) : base("Better Mount Roulette 設定", ImGuiWindowFlags.AlwaysAutoResize)
+    public ConfigWindow(BetterMountRoulettePlugin plugin, PluginServices services) : base(BASE_TITLE + WINDOW_ID, ImGuiWindowFlags.AlwaysAutoResize)
     {
         _plugin = plugin;
         _services = services;
@@ -54,7 +64,24 @@ internal sealed class ConfigWindow : Window
     public override void PreDraw()
     {
         base.PreDraw();
+        UpdateWindowName();
         ImGui.SetNextWindowSizeConstraints(new Vector2(_windowMinWidth, 0), new Vector2(float.MaxValue, float.MaxValue));
+    }
+
+    // A character switch loads a new CharacterConfig instance, so the reference is the change signal.
+    private void UpdateWindowName()
+    {
+        CharacterConfig? owner = _plugin.CharacterConfig;
+        if (ReferenceEquals(owner, _titleOwner))
+        {
+            return;
+        }
+
+        _titleOwner = owner;
+        CharacterConfigEntry? entry = owner is null ? null : _plugin.CharacterManager.CurrentEntry;
+        WindowName = entry is null
+            ? BASE_TITLE + WINDOW_ID
+            : $"{BASE_TITLE} — {CharacterManagementRenderer.FormatCharacter(entry)}{WINDOW_ID}";
     }
 
     public override void Draw()
@@ -101,10 +128,12 @@ internal sealed class ConfigWindow : Window
         bool revealMountsNormal = characterConfig.RevealMountsNormal;
         bool revealMountsFlying = characterConfig.RevealMountsFlying;
 
+        DrawOverrideStatus(mountRouletteGroupName, flyingRouletteGroupName);
+
         RouletteGroup(characterConfig, ref mountRouletteGroupName, ref revealMountsNormal);
         RouletteGroup(characterConfig, ref flyingRouletteGroupName, ref revealMountsFlying, isFlying: true);
 
-        ImGui.Text("選定的群組至少要啟用一隻坐騎，取代設定才會生效。"u8);
+        DrawEmptyGroupWarnings(characterConfig, mountRouletteGroupName, flyingRouletteGroupName);
 
         EnableFlyingRouletteButtonCheckbox(characterConfig);
 
@@ -168,6 +197,139 @@ internal sealed class ConfigWindow : Window
             }
 
             ImGui.PopStyleVar();
+        }
+    }
+
+    private static void DrawOverrideStatus(string? groundGroup, string? flyingGroup)
+    {
+        ImGui.BeginGroup();
+        ImGui.Text("這個角色：地面"u8);
+        ImGui.SameLine(0, 0);
+        OverrideState(groundGroup);
+        ImGui.SameLine(0, 0);
+        ImGui.Text("、飛行"u8);
+        ImGui.SameLine(0, 0);
+        OverrideState(flyingGroup);
+        ImGui.EndGroup();
+
+        if (ControlHelper.BeginTooltip())
+        {
+            ImGui.Text("每個角色各自一份設定；要沿用別的角色的設定，到「角色管理」匯入。"u8);
+            ImGui.Text("選定的群組至少要啟用一隻已解鎖的坐騎，取代設定才會生效。"u8);
+            ImGui.EndTooltip();
+        }
+
+        static void OverrideState(string? groupName)
+        {
+            if (groupName is null)
+            {
+                ImGui.TextDisabled("未取代"u8);
+                return;
+            }
+
+            ImGui.Text("已改用群組「"u8);
+            ImGui.SameLine(0, 0);
+            ImGui.Text(groupName);
+            ImGui.SameLine(0, 0);
+            ImGui.Text("」"u8);
+        }
+    }
+
+    private void DrawEmptyGroupWarnings(CharacterConfig characterConfig, string? groundName, string? flyingName)
+    {
+        MountGroup? ground = groundName is null ? null : FindGroup(characterConfig, groundName);
+        MountGroup? flying = flyingName is null ? null : FindGroup(characterConfig, flyingName);
+        bool groundEmpty = _groundCheck.IsEmpty(ground, _plugin.MountRegistry);
+        bool flyingEmpty = _flyingCheck.IsEmpty(flying, _plugin.MountRegistry);
+
+        if (groundEmpty && flyingEmpty && ReferenceEquals(ground, flying))
+        {
+            EmptyGroupWarning("地面與飛行："u8, ground!);
+            return;
+        }
+
+        if (groundEmpty)
+        {
+            EmptyGroupWarning("地面："u8, ground!);
+        }
+
+        if (flyingEmpty)
+        {
+            EmptyGroupWarning("飛行："u8, flying!);
+        }
+
+        static void EmptyGroupWarning(ReadOnlySpan<byte> slot, MountGroup group)
+        {
+            ImGui.TextColored(WarningColor, slot);
+            ImGui.SameLine(0, 0);
+            ImGui.TextColored(WarningColor, "群組「"u8);
+            ImGui.SameLine(0, 0);
+            ImGui.TextColored(WarningColor, group.Name);
+            ImGui.SameLine(0, 0);
+            ImGui.TextColored(WarningColor, "」沒有啟用任何已解鎖的坐騎，不會取代。"u8);
+        }
+    }
+
+    // Same match as CharacterConfig.GetMountGroup, minus its per-call closure allocation.
+    [SuppressMessage(
+        "Globalization",
+        "CA1309:Use ordinal string comparison",
+        Justification = "Must match CharacterConfig.GetMountGroup, which the roulette override uses")]
+    private static MountGroup? FindGroup(CharacterConfig config, string name)
+    {
+        foreach (MountGroup group in config.Groups)
+        {
+            if (group.Name.Equals(name, StringComparison.InvariantCultureIgnoreCase))
+            {
+                return group;
+            }
+        }
+
+        return null;
+    }
+
+    // Recounts only when the group, its selection or the unlocked set changes. Selection edits only
+    // ever add or only remove IDs, so they always change IncludedMounts.Count; the include/exclude
+    // inversion flips IncludedMeansActive; importing replaces the group instances.
+    private sealed class EmptyGroupCheck
+    {
+        private MountGroup? _group;
+        private bool _includedMeansActive;
+        private int _includedCount = -1;
+        private int _unlockedCount = -1;
+        private bool _isEmpty;
+
+        public bool IsEmpty(MountGroup? group, MountRegistry registry)
+        {
+            if (group is null)
+            {
+                return false;
+            }
+
+            int unlockedCount = registry.UnlockedMountCount;
+            if (ReferenceEquals(group, _group)
+                && group.IncludedMeansActive == _includedMeansActive
+                && group.IncludedMounts.Count == _includedCount
+                && unlockedCount == _unlockedCount)
+            {
+                return _isEmpty;
+            }
+
+            _group = group;
+            _includedMeansActive = group.IncludedMeansActive;
+            _includedCount = group.IncludedMounts.Count;
+            _unlockedCount = unlockedCount;
+            _isEmpty = true;
+            foreach (MountData mount in registry.GetUnlockedMounts())
+            {
+                if (MountRenderer.IsSelected(group, mount.ID))
+                {
+                    _isEmpty = false;
+                    break;
+                }
+            }
+
+            return _isEmpty;
         }
     }
 

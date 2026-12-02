@@ -1,7 +1,5 @@
 ﻿namespace BetterMountRoulette.UI;
 
-using Dalamud.Interface.Utility;
-
 using Dalamud.Bindings.ImGui;
 
 using System;
@@ -41,11 +39,18 @@ internal static class ControlHelper
         return false;
     }
 
+    /// <summary>Scales a width designed at Dalamud's stock 16 px font to the current font size.</summary>
+    /// <remarks>GetFontSize already includes GlobalScale; users who enlarge the font itself keep GlobalScale at 1.</remarks>
+    public static float FontScaled(float px)
+    {
+        return px * ImGui.GetFontSize() / 16f;
+    }
+
     public static void SelectItem<T>(IEnumerable<T> items, Func<T, string> nameSelector, ref string selectedName, ReadOnlySpan<byte> label, float? width = null)
     {
         if (width is float w)
         {
-            ImGui.SetNextItemWidth(ImGuiHelpers.GlobalScale * w);
+            ImGui.SetNextItemWidth(FontScaled(w));
         }
 
         if (ImGui.BeginCombo(label, selectedName))

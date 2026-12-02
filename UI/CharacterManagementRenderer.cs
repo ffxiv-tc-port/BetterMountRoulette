@@ -176,7 +176,7 @@ internal sealed class CharacterManagementRenderer(
         }
     }
 
-    private static string FormatCharacter(CharacterConfigEntry entry)
+    internal static string FormatCharacter(CharacterConfigEntry entry)
     {
         StringBuilder sb = new(entry.CharacterName);
         if (!string.IsNullOrWhiteSpace(entry.CharacterWorld))

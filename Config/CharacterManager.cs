@@ -20,6 +20,10 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
 
     private IPluginLog PluginLog => _services.PluginLog;
 
+    /// <summary>Entry of the character whose config <see cref="GetCharacterConfig"/> last loaded; read-only.</summary>
+    public CharacterConfigEntry? CurrentEntry
+        => _playerID is ulong id && _configuration.CharacterConfigs.TryGetValue(id, out CharacterConfigEntry? entry) ? entry : null;
+
     public CharacterConfig GetCharacterConfig(ulong playerID)
     {
         if (_characterConfig is { } cfg && playerID == _playerID)
