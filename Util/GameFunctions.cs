@@ -36,6 +36,7 @@ internal sealed class GameFunctions : IDisposable
     private readonly Dictionary<ushort, uint[]?> _maxSpeedUnlockCache = [];
 
     private bool _disposedValue;
+    private bool _flyingRouletteWritten;
 
     // For finding it in the future:
     // for ( i = 1; i < 0x2B; ++i )
@@ -222,6 +223,14 @@ internal sealed class GameFunctions : IDisposable
 
     private unsafe bool ToggleFlyingRouletteButtonInternal(bool enableFlyingRouletteButton)
     {
+        // 本場沒寫過 22 就不碰那個位元組（寫死的表／列／位移在改版後錯位時，關著的功能也不寫原生記憶體）；
+        // 圖鑑 hook 只在寫 22 的同一條路徑啟用，所以此時本來就是關的、技能清單也沒變過。
+        if (!enableFlyingRouletteButton && !_flyingRouletteWritten)
+        {
+            _services.PluginLog.Debug("[飛行輪盤鈕] 本場沒有啟用過，關閉時不寫入技能表");
+            return true;
+        }
+
         CSExcelRow* excelSheet = Framework.Instance()->ExdModule->GetRowBySheetIndexAndRowIndex(GENERAL_ACTION_SHEET_INDEX, FLYING_MOUNT_ROULETTE_ROW_INDEX);
         if (excelSheet is null || excelSheet->Data is null)
         {
@@ -242,6 +251,8 @@ internal sealed class GameFunctions : IDisposable
         }
 
         rouletteItem.SetValue(enableFlyingRouletteButton);
+        _flyingRouletteWritten = enableFlyingRouletteButton;
+        _services.PluginLog.Debug($"[飛行輪盤鈕] 寫入技能表 UIPriority，啟用={enableFlyingRouletteButton}");
         toggleHooksAction(_agentMountNoteBookHooks);
         UpdateActionMenu();
 
