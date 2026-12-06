@@ -108,10 +108,16 @@ internal sealed class AgentMountNoteBookHooks : IDisposable
         _agentMountNoteBookIsRouletteAvailableHook!.Disable();
     }
 
+    // hook 掛在函式位址：寵物圖鑑與坐騎圖鑑同基底類別，若共用同一支實作也會進來；不是坐騎圖鑑就一律原樣交給原函式。
+    private unsafe bool IsMountNoteBook(AgentInterface* @this)
+    {
+        return (nint)@this == _agentAddress;
+    }
+
     private unsafe bool OnIsRouletteAvailable(AgentInterface* @this, uint rouletteIndex)
     {
         _services.PluginLog.Debug($"OnIsRouletteAvailable(this, {rouletteIndex})");
-        if (rouletteIndex == 1)
+        if (rouletteIndex == 1 && IsMountNoteBook(@this))
         {
             rouletteIndex = 0;
         }
@@ -122,7 +128,7 @@ internal sealed class AgentMountNoteBookHooks : IDisposable
     private unsafe uint OnGetRouletteActionId(AgentInterface* @this, uint rouletteIndex)
     {
         _services.PluginLog.Debug($"OnGetRouletteActionId(this, {rouletteIndex})");
-        return rouletteIndex == 1
+        return rouletteIndex == 1 && IsMountNoteBook(@this)
             ? 24
             : _agentMountNoteBookGetRouletteActionIdHook!.Original(@this, rouletteIndex);
     }
@@ -130,7 +136,7 @@ internal sealed class AgentMountNoteBookHooks : IDisposable
     private unsafe uint OnGetRouletteIcon(AgentInterface* @this, uint rouletteIndex)
     {
         _services.PluginLog.Debug($"OnGetRouletteIcon(this, {rouletteIndex})");
-        return rouletteIndex == 1
+        return rouletteIndex == 1 && IsMountNoteBook(@this)
             ? 122
             : _agentMountNoteBookGetRouletteIconHook!.Original(@this, rouletteIndex);
     }
@@ -138,7 +144,7 @@ internal sealed class AgentMountNoteBookHooks : IDisposable
     private unsafe bool OnUseRoulette(AgentInterface* @this, uint rouletteIndex)
     {
         _services.PluginLog.Debug($"OnUseRoulette(this, {rouletteIndex})");
-        if (rouletteIndex != 1)
+        if (rouletteIndex != 1 || !IsMountNoteBook(@this))
         {
             return _agentMountNoteBookUseRouletteHook!.Original(@this, rouletteIndex);
         }
