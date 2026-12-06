@@ -39,6 +39,8 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
             return cfg;
         }
 
+        // 換角色前先存上一個角色：設定視窗的修改當場寫進活物件，原本只在關窗時存。
+        SaveCurrentCharacterConfig();
         _playerID = playerID;
         _characterConfig = null;
         UnreadableFileName = null;
@@ -109,15 +111,13 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
         return true;
     }
 
+    // 項目可能已被刪（登出時「不可刪目前角色」的守衛不成立）⇒ 用 TryGetValue，找不到就不存。
     public void SaveCurrentCharacterConfig()
     {
-        if (_playerID is not ulong playerID)
+        if (_playerID is ulong playerID && _configuration.CharacterConfigs.TryGetValue(playerID, out CharacterConfigEntry? cce))
         {
-            return;
+            SaveCurrentCharacterConfig(cce);
         }
-
-        CharacterConfigEntry cce = _configuration.CharacterConfigs[playerID];
-        SaveCurrentCharacterConfig(cce);
     }
 
     private void SaveCharacterConfig(CharacterConfigEntry entry, CharacterConfig? config)
@@ -127,10 +127,18 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
             return;
         }
 
-        string dir = GetCharConfigDir();
-        _ = Directory.CreateDirectory(dir);
+        // 檔案／序列化失敗只記錄：換角色與卸載都會走到這裡，存檔失敗不可擋住載入下一個角色。
+        try
+        {
+            string dir = GetCharConfigDir();
+            _ = Directory.CreateDirectory(dir);
 
-        _ = ConfigFileSafety.Save(Path.Combine(dir, entry.FileName), JsonConvert.SerializeObject(config), PluginLog);
+            _ = ConfigFileSafety.Save(Path.Combine(dir, entry.FileName), JsonConvert.SerializeObject(config), PluginLog);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            PluginLog.Warning("[設定] 儲存 {File} 失敗（{Type}: {Error}），原檔維持上一次的內容。", entry.FileName, e.GetType().Name, e.Message);
+        }
     }
 
     private CharacterConfig? LoadCharacterConfig(ulong playerID)

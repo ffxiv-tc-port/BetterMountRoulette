@@ -241,7 +241,7 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
                 // TODO: dispose managed state (managed objects)
             }
 
-            SaveConfig(Configuration);
+            SaveOnUnload();
 
             if (_services != null)
             {
@@ -259,6 +259,29 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
             // TODO: free unmanaged resources (unmanaged objects) and override finalizer
             // TODO: set large fields to null
             _disposedValue = true;
+        }
+    }
+
+    // 存檔失敗不可中斷後面的收 hook（沒收＝卸載後 detour 指向已卸載的組件）；建構子中途失敗時欄位可能是 null。
+    [SuppressMessage("Design", "CA1031", Justification = "Unload must continue to hook disposal")]
+    private void SaveOnUnload()
+    {
+        try
+        {
+            CharacterManager?.SaveCurrentCharacterConfig();
+        }
+        catch (Exception ex)
+        {
+            _services?.PluginLog.Warning(ex, "卸載時儲存角色設定失敗");
+        }
+
+        try
+        {
+            SaveConfig(Configuration);
+        }
+        catch (Exception ex)
+        {
+            _services?.PluginLog.Warning(ex, "卸載時儲存插件設定失敗");
         }
     }
 
