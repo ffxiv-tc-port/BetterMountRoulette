@@ -88,7 +88,15 @@ internal sealed class ConfigWindow : Window
     {
         if (_plugin.CharacterConfig is not CharacterConfig characterConfig)
         {
-            ImGui.Text("請先登入角色"u8);
+            if (_plugin.CharacterManager.UnreadableFileName is { } unreadableFile)
+            {
+                ImGui.TextColored(WarningColor, $"讀不懂這個角色的設定檔：{unreadableFile}");
+                ImGui.Text("原檔沒有更動；修正或移走該檔後重新登入即可（移走會建立新的預設設定）。"u8);
+            }
+            else
+            {
+                ImGui.Text("請先登入角色"u8);
+            }
         }
         else if (ImGui.BeginTabBar("settings"u8))
         {

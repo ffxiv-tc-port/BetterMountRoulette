@@ -7,6 +7,7 @@ using Dalamud.Plugin.Services;
 
 using Newtonsoft.Json;
 
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -24,7 +25,14 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
     public CharacterConfigEntry? CurrentEntry
         => _playerID is ulong id && _configuration.CharacterConfigs.TryGetValue(id, out CharacterConfigEntry? entry) ? entry : null;
 
-    public CharacterConfig GetCharacterConfig(ulong playerID)
+    /// <summary>File name of the current character's config when the file exists but could not be parsed; otherwise null.</summary>
+    public string? UnreadableFileName { get; private set; }
+
+    /// <summary>
+    /// Returns null only when the character's file exists but could not be parsed (<see cref="UnreadableFileName"/>);
+    /// that file is never overwritten with defaults, and a later call for the same character tries to read it again.
+    /// </summary>
+    public CharacterConfig? GetCharacterConfig(ulong playerID)
     {
         if (_characterConfig is { } cfg && playerID == _playerID)
         {
@@ -33,9 +41,15 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
 
         _playerID = playerID;
         _characterConfig = null;
+        UnreadableFileName = null;
         if (_configuration.CharacterConfigs.TryGetValue(playerID, out CharacterConfigEntry? cce))
         {
-            _characterConfig = LoadCharacterConfig(cce);
+            _characterConfig = LoadCharacterConfig(cce, out bool unreadable);
+            if (unreadable)
+            {
+                UnreadableFileName = cce.FileName;
+                return null;
+            }
         }
 
         if (_characterConfig is null)
@@ -124,7 +138,7 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
         return _configuration.CharacterConfigs.TryGetValue(playerID, out CharacterConfigEntry? cce)
             ? playerID == Configuration.DUMMY_LEGACY_CONFIG_ID
                 ? LoadLegacyCharacterConfig()
-                : LoadCharacterConfig(cce)
+                : LoadCharacterConfig(cce, out _)
             : null;
     }
 
@@ -192,8 +206,10 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
         }
     }
 
-    private CharacterConfig? LoadCharacterConfig(CharacterConfigEntry cce)
+    // unreadable＝檔案在但讀不懂（語法錯、型別不符、沒有讀取權限）；呼叫端不可拿預設值覆寫它。
+    private CharacterConfig? LoadCharacterConfig(CharacterConfigEntry cce, out bool unreadable)
     {
+        unreadable = false;
         if (cce.FileName is not null /* can still be null if freshly loaded */)
         {
             string path = Path.Combine(GetCharConfigDir(), cce.FileName);
@@ -227,6 +243,15 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
                     {
                         PluginLog.Information("[設定] {File}：讀取失敗（{Type}: {Error}），檔案已不在，沒有東西可備份。{Consequence}", cce.FileName, e.GetType().Name, e.Message, consequence);
                     }
+                }
+                catch (Exception e) when (e is JsonException or UnauthorizedAccessException)
+                {
+                    unreadable = true;
+                    PluginLog.Information(
+                        "[設定] {File}：讀不懂這個角色的設定（{Type}: {Error}），原檔不動、不改用預設值存檔；修正或移走該檔後重新登入即可。",
+                        cce.FileName,
+                        e.GetType().Name,
+                        e.Message);
                 }
             }
         }

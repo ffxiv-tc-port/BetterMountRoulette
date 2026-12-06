@@ -12,6 +12,7 @@ using Dalamud.Plugin.Services;
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 
@@ -63,13 +64,7 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
             CharacterManager = new CharacterManager(_services, config);
 
             _services.Login += OnLogin;
-            _ = _services.Framework.RunOnTick(() =>
-            {
-                if (_services.PlayerState.IsLoaded)
-                {
-                    OnLogin(this, EventArgs.Empty);
-                }
-            });
+            _ = _services.Framework.RunOnTick(OnLoginAtLoad);
 
             _command = InitCommands();
 
@@ -94,16 +89,15 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
 
     private void OnFrameworkUpdate(IFramework framework)
     {
-        if (CharacterConfig is { EnableFlyingRouletteButton: bool enable })
+        // 設定讀不懂（null）時視同關閉，收掉上一個角色開著的按鈕。
+        bool enable = CharacterConfig?.EnableFlyingRouletteButton ?? false;
+        if (!_services.GameFunctions.ToggleFlyingRouletteButton(enable))
         {
-            if (!_services.GameFunctions.ToggleFlyingRouletteButton(enable))
-            {
-                // retry on the next frame if the sheet is not yet loaded
-                return;
-            }
-
-            _services.Framework.Update -= OnFrameworkUpdate;
+            // retry on the next frame if the sheet is not yet loaded
+            return;
         }
+
+        _services.Framework.Update -= OnFrameworkUpdate;
     }
 
     private void ImportCharacterConfig(int? @override = null)
@@ -142,14 +136,40 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
     {
         if (_services.PlayerState.IsLoaded)
         {
-            CharacterConfig = CharacterManager.GetCharacterConfig(_services.PlayerState.ContentId);
-            if (CharacterConfig.IsNew && Configuration.CharacterConfigs.ContainsKey(Configuration.DUMMY_LEGACY_CONFIG_ID))
+            // 讀不懂時也要明確設 null，不可沿用上一個角色的設定。
+            CharacterConfig? config = CharacterManager.GetCharacterConfig(_services.PlayerState.ContentId);
+            CharacterConfig = config;
+            if (config is null)
+            {
+                _services.Chat.PrintError(
+                    $"[Better Mount Roulette] 讀不懂這個角色的設定檔（{CharacterManager.UnreadableFileName}），"
+                    + "坐騎隨機暫時改用遊戲原本的；原檔沒有更動，修正或移走該檔後重新登入即可。");
+            }
+            else if (config.IsNew && Configuration.CharacterConfigs.ContainsKey(Configuration.DUMMY_LEGACY_CONFIG_ID))
             {
                 ImportCharacterConfig();
-                CharacterConfig.IsNew = false;
+                config.IsNew = false;
             }
 
+            _services.Framework.Update -= OnFrameworkUpdate;
             _services.Framework.Update += OnFrameworkUpdate;
+        }
+    }
+
+    // 從載入流程的 RunOnTick 進來：Task 被丟掉，例外不在這裡記就只剩 GC 時一行不帶插件名的 log。
+    [SuppressMessage("Design", "CA1031", Justification = "Fire-and-forget task; the failure is logged here instead of going unobserved")]
+    private void OnLoginAtLoad()
+    {
+        try
+        {
+            if (_services.PlayerState.IsLoaded)
+            {
+                OnLogin(this, EventArgs.Empty);
+            }
+        }
+        catch (Exception ex)
+        {
+            _services.PluginLog.Error(ex, "載入時套用目前角色的設定失敗");
         }
     }
 
