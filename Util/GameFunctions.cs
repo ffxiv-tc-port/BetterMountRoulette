@@ -88,7 +88,43 @@ internal sealed class GameFunctions : IDisposable
         _agentMountNoteBookHooks = new(services);
     }
 
-    public MountRouletteOverride? NextMountRouletteOverride { get; set; }
+    // 改寫只對設定後短時間內開始的坐騎詠唱有效：遊戲拒絕或取消時不會有詠唱來清它，靠時效讓殘留失效。
+    private const long MOUNT_ROULETTE_OVERRIDE_TTL_MS = 3000;
+    private long? _nextMountRouletteOverrideSetAt;
+
+    public MountRouletteOverride? NextMountRouletteOverride
+    {
+        get;
+        set
+        {
+            field = value;
+            _nextMountRouletteOverrideSetAt = value is null ? null : Environment.TickCount64;
+            NextMountRouletteOverrideVersion++;
+        }
+    }
+
+    /// <summary>Changes on every assignment of <see cref="NextMountRouletteOverride"/>; lets a caller tell whether it was the one that set it.</summary>
+    public int NextMountRouletteOverrideVersion { get; private set; }
+
+    public void ClearMountRouletteOverride(int ifVersion)
+    {
+        if (NextMountRouletteOverrideVersion == ifVersion)
+        {
+            NextMountRouletteOverride = null;
+        }
+    }
+
+    private MountRouletteOverride? TakeMountRouletteOverride()
+    {
+        if (NextMountRouletteOverride is not { } value)
+        {
+            return null;
+        }
+
+        long? setAt = _nextMountRouletteOverrideSetAt;
+        NextMountRouletteOverride = null;
+        return setAt is long t && Environment.TickCount64 - t <= MOUNT_ROULETTE_OVERRIDE_TTL_MS ? value : null;
+    }
 
     public unsafe bool HasMountUnlocked(uint id)
     {
@@ -148,10 +184,9 @@ internal sealed class GameFunctions : IDisposable
         if (chara == Control.GetLocalPlayer()) /* don't bork other players' cast bars */
         {
             // mount roulettes are normalized to action type = mount; action id = mount id; mount roulette index = 1 for normal, 2 for flying
-            if (actionType == ActionType.Mount && NextMountRouletteOverride is { } rouletteOverride)
+            if (actionType == ActionType.Mount && TakeMountRouletteOverride() is { } rouletteOverride)
             {
                 mountRouletteIndex = (int)rouletteOverride;
-                NextMountRouletteOverride = null;
             }
         }
 

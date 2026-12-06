@@ -51,6 +51,7 @@ internal sealed class ActionHandler : IDisposable
     {
         ActionType requestedType = actionType;
         uint requestedId = actionID;
+        int overrideVersionBefore = _gameFunctions.NextMountRouletteOverrideVersion;
         try
         {
             RedirectRoulette(ref actionType, ref actionID);
@@ -67,7 +68,16 @@ internal sealed class ActionHandler : IDisposable
                 ex);
         }
 
-        return _useActionHook!.Original(actionManager, actionType, actionID, targetID, a4, a5, a6, a7);
+        int overrideVersion = _gameFunctions.NextMountRouletteOverrideVersion;
+        byte result = _useActionHook!.Original(actionManager, actionType, actionID, targetID, a4, a5, a6, a7);
+
+        // 回 0＝遊戲拒絕（排進佇列回非 0，之後以坐騎類型再進來、不會再設），這次設的施放條改寫不會有詠唱來用。
+        if (result == 0 && overrideVersion != overrideVersionBefore)
+        {
+            _gameFunctions.ClearMountRouletteOverride(overrideVersion);
+        }
+
+        return result;
     }
 
     private int _redirectFailureReported;
