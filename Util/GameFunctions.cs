@@ -83,8 +83,7 @@ internal sealed class GameFunctions : IDisposable
 
         _actionManagerInitializeCastbarHook?.Enable();
 
-        UpdateActionMenu();
-
+        // 刻意不在這裡刷新技能清單：建構子跑在執行緒池；在線上載入時由登入處理器在框架執行緒套用一次。
         _agentMountNoteBookHooks = new(services);
     }
 
