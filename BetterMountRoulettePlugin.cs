@@ -200,6 +200,7 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
             string fullCommand = (command.ParentCommand + " " + command.CommandName).Trim();
             commands.Add(fullCommand, command);
             command.Plugin = this;
+            command.Services = _services;
             command.FullCommand = (COMMAND_TEXT + " " + command.ParentCommand).Trim();
         }
 
