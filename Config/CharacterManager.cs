@@ -17,13 +17,15 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
     private readonly PluginServices _services = services;
     private readonly Configuration _configuration = configuration;
     private CharacterConfig? _characterConfig;
-    private ulong? _playerID;
 
     private IPluginLog PluginLog => _services.PluginLog;
 
     /// <summary>Entry of the character whose config <see cref="GetCharacterConfig"/> last loaded; read-only.</summary>
     public CharacterConfigEntry? CurrentEntry
-        => _playerID is ulong id && _configuration.CharacterConfigs.TryGetValue(id, out CharacterConfigEntry? entry) ? entry : null;
+        => CurrentPlayerId is ulong id && _configuration.CharacterConfigs.TryGetValue(id, out CharacterConfigEntry? entry) ? entry : null;
+
+    /// <summary>Content ID of the character <see cref="GetCharacterConfig"/> last loaded; the target of <see cref="Import"/>.</summary>
+    public ulong? CurrentPlayerId { get; private set; }
 
     /// <summary>File name of the current character's config when the file exists but could not be parsed; otherwise null.</summary>
     public string? UnreadableFileName { get; private set; }
@@ -34,14 +36,14 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
     /// </summary>
     public CharacterConfig? GetCharacterConfig(ulong playerID)
     {
-        if (_characterConfig is { } cfg && playerID == _playerID)
+        if (_characterConfig is { } cfg && playerID == CurrentPlayerId)
         {
             return cfg;
         }
 
         // 換角色前先存上一個角色：設定視窗的修改當場寫進活物件，原本只在關窗時存。
         SaveCurrentCharacterConfig();
-        _playerID = playerID;
+        CurrentPlayerId = playerID;
         _characterConfig = null;
         UnreadableFileName = null;
         if (_configuration.CharacterConfigs.TryGetValue(playerID, out CharacterConfigEntry? cce))
@@ -76,7 +78,7 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
     public bool Import(ulong fromPlayerID)
     {
         PluginLog.Debug($"Importing {fromPlayerID}");
-        if (fromPlayerID == _playerID || _playerID is not ulong currentPlayer)
+        if (fromPlayerID == CurrentPlayerId || CurrentPlayerId is not ulong currentPlayer)
         {
             PluginLog.Debug($"No use importing from current character");
             // importing from yourself is a noop and should therefore always succeed
@@ -102,7 +104,11 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
             return false;
         }
 
-        CharacterConfigEntry cce = _configuration.CharacterConfigs[currentPlayer];
+        if (!_configuration.CharacterConfigs.TryGetValue(currentPlayer, out CharacterConfigEntry? cce))
+        {
+            PluginLog.Debug("Unable to import: no entry for the current character");
+            return false;
+        }
 
         _characterConfig.CopyFrom(characterConfig);
         SaveCurrentCharacterConfig(cce);
@@ -114,7 +120,7 @@ internal sealed class CharacterManager(PluginServices services, Configuration co
     // 項目可能已被刪（登出時「不可刪目前角色」的守衛不成立）⇒ 用 TryGetValue，找不到就不存。
     public void SaveCurrentCharacterConfig()
     {
-        if (_playerID is ulong playerID && _configuration.CharacterConfigs.TryGetValue(playerID, out CharacterConfigEntry? cce))
+        if (CurrentPlayerId is ulong playerID && _configuration.CharacterConfigs.TryGetValue(playerID, out CharacterConfigEntry? cce))
         {
             SaveCurrentCharacterConfig(cce);
         }

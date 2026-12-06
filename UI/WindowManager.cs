@@ -47,6 +47,16 @@ internal sealed class WindowManager(BetterMountRoulettePlugin plugin, PluginServ
         system.Remove(window);
     }
 
+    // 立即移出（關窗旗標要兩幀後才真的移出）：同名對話框還在時再開會擲 ArgumentException。
+    public void CloseDialogsNow<T>()
+        where T : DialogWindow
+    {
+        foreach (T dialog in _dialogs.Windows.OfType<T>().ToList())
+        {
+            _dialogs.RemoveNow(dialog);
+        }
+    }
+
     public void OpenDialog(DialogWindow window)
     {
         window.IsOpen = true;
@@ -165,6 +175,21 @@ internal sealed class WindowManager(BetterMountRoulettePlugin plugin, PluginServ
                         disposable.Dispose();
                     }
                 }
+            }
+        }
+
+        public void RemoveNow(Window window)
+        {
+            if (!_windows.Windows.Contains(window))
+            {
+                return;
+            }
+
+            window.IsOpen = false;
+            _windows.RemoveWindow(window);
+            if (window is IDisposable disposable)
+            {
+                disposable.Dispose();
             }
         }
 

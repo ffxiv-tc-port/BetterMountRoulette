@@ -102,6 +102,9 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
 
     private void ImportCharacterConfig(int? @override = null)
     {
+        // 對話框可能撐過換角色：回答時目前角色已不是問的那一個，就不匯入（匯入對象是「當下」角色）。
+        ulong? askedFor = CharacterManager.CurrentPlayerId;
+
         switch (@override ?? Configuration.NewCharacterHandling)
         {
             case Configuration.NewCharacterHandlingModes.IMPORT:
@@ -120,7 +123,11 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
             int mode = import
                 ? Configuration.NewCharacterHandlingModes.IMPORT
                 : Configuration.NewCharacterHandlingModes.BLANK;
-            if (import)
+            if (import && CharacterManager.CurrentPlayerId != askedFor)
+            {
+                _services.PluginLog.Information("[匯入舊版設定] 回答時已換了角色，這次不匯入。");
+            }
+            else if (import)
             {
                 ImportCharacterConfig(mode);
             }
@@ -136,6 +143,12 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
     {
         if (_services.PlayerState.IsLoaded)
         {
+            // 換了角色＝上一個角色沒回答的匯入詢問不再適用（同角色重登要留著：詢問只在建立新角色設定時出現一次）。
+            if (CharacterManager.CurrentPlayerId != _services.PlayerState.ContentId)
+            {
+                WindowManager.CloseDialogsNow<ConfirmImportCharacterDialog>();
+            }
+
             // 讀不懂時也要明確設 null，不可沿用上一個角色的設定。
             CharacterConfig? config = CharacterManager.GetCharacterConfig(_services.PlayerState.ContentId);
             CharacterConfig = config;
