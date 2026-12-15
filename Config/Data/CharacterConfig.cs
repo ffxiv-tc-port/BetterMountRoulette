@@ -26,10 +26,24 @@ internal sealed class CharacterConfig
 
     public bool SuppressChatErrors { get; set; }
 
-    public bool EnableFlyingRouletteButton { get; set; } = true;
+    // Default OFF: enabling this installs 4 hooks at hardcoded MountNotebook agent vtable offsets that are not
+    // verified against the TC client. Per fleet redline (unproven assumption + hook timing = deployment gate),
+    // the vtable-touching feature must be opt-in so the default state cannot crash. Main feature (mount-group
+    // roulette via the UseAction hook) is unaffected and stays on.
+    public bool EnableFlyingRouletteButton { get; set; }
 
     [JsonIgnore]
     public bool HasNonDefaultGroups => Groups.Count > 1;
+
+    // 讀檔後呼叫一次：檔案明寫 null 會蓋掉欄位預設值；之後一律當作不是 null，且至少有一個群組。
+    public void FillMissing()
+    {
+        Groups = MountGroup.FillMissing(Groups);
+        if (Groups.Count == 0)
+        {
+            Groups.Add(new() { Name = Configuration.DEFAULT_GROUP_NAME });
+        }
+    }
 
     public void CopyFrom(CharacterConfig other)
     {

@@ -4,6 +4,7 @@ using Newtonsoft.Json;
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 internal sealed class MountGroup
 {
@@ -32,6 +33,20 @@ internal sealed class MountGroup
     public bool PvpPreferMoreSeats { get; set; }
 
     public bool PvpForceSingleSeatersWhileSolo { get; set; }
+
+    // 檔案明寫 null 的清單、群組與欄位補成可用的值；清單裡的 null 群組直接移除。
+    public static List<MountGroup> FillMissing(List<MountGroup>? groups)
+    {
+        groups ??= [];
+        _ = groups.RemoveAll(x => x is null);
+        for (int i = 0; i < groups.Count; ++i)
+        {
+            groups[i].Name ??= string.Create(CultureInfo.InvariantCulture, $"群組 {i + 1}");
+            groups[i].IncludedMounts ??= [];
+        }
+
+        return groups;
+    }
 
     public MultiseatSettings GetMultiSeatSettings(bool isPvp)
     {

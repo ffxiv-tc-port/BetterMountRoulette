@@ -12,6 +12,7 @@ using Dalamud.Plugin.Services;
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 
@@ -56,6 +57,7 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
         {
             _actionHandler = new ActionHandler(_services, MountRegistry);
             Configuration config = pluginInterface.GetPluginConfig() as Configuration ?? Configuration.Init();
+            config.FillMissing();
             ConfigVersionManager.DoMigration(config);
             SaveConfig(config);
 
@@ -63,13 +65,7 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
             CharacterManager = new CharacterManager(_services, config);
 
             _services.Login += OnLogin;
-            _ = _services.Framework.RunOnTick(() =>
-            {
-                if (_services.ClientState.LocalPlayer is not null)
-                {
-                    OnLogin(this, EventArgs.Empty);
-                }
-            });
+            _ = _services.Framework.RunOnTick(OnLoginAtLoad);
 
             _command = InitCommands();
 
@@ -94,20 +90,22 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
 
     private void OnFrameworkUpdate(IFramework framework)
     {
-        if (CharacterConfig is { EnableFlyingRouletteButton: bool enable })
+        // 設定讀不懂（null）時視同關閉，收掉上一個角色開著的按鈕。
+        bool enable = CharacterConfig?.EnableFlyingRouletteButton ?? false;
+        if (!_services.GameFunctions.ToggleFlyingRouletteButton(enable))
         {
-            if (!_services.GameFunctions.ToggleFlyingRouletteButton(enable))
-            {
-                // retry on the next frame if the sheet is not yet loaded
-                return;
-            }
-
-            _services.Framework.Update -= OnFrameworkUpdate;
+            // retry on the next frame if the sheet is not yet loaded
+            return;
         }
+
+        _services.Framework.Update -= OnFrameworkUpdate;
     }
 
     private void ImportCharacterConfig(int? @override = null)
     {
+        // 對話框可能撐過換角色：回答時目前角色已不是問的那一個，就不匯入（匯入對象是「當下」角色）。
+        ulong? askedFor = CharacterManager.CurrentPlayerId;
+
         switch (@override ?? Configuration.NewCharacterHandling)
         {
             case Configuration.NewCharacterHandlingModes.IMPORT:
@@ -126,7 +124,11 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
             int mode = import
                 ? Configuration.NewCharacterHandlingModes.IMPORT
                 : Configuration.NewCharacterHandlingModes.BLANK;
-            if (import)
+            if (import && CharacterManager.CurrentPlayerId != askedFor)
+            {
+                _services.PluginLog.Information("[匯入舊版設定] 回答時已換了角色，這次不匯入。");
+            }
+            else if (import)
             {
                 ImportCharacterConfig(mode);
             }
@@ -140,16 +142,45 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
 
     private void OnLogin(object? sender, EventArgs e)
     {
-        if (_services.ClientState.LocalPlayer is { } player)
+        if (_services.PlayerState.IsLoaded)
         {
-            CharacterConfig = CharacterManager.GetCharacterConfig(_services.ClientState.LocalContentId, player);
-            if (CharacterConfig.IsNew && Configuration.CharacterConfigs.ContainsKey(Configuration.DUMMY_LEGACY_CONFIG_ID))
+            // 換了角色＝上一個角色沒回答的匯入詢問不再適用（同角色重登要留著：詢問只在建立新角色設定時出現一次）。
+            if (CharacterManager.CurrentPlayerId != _services.PlayerState.ContentId)
             {
-                ImportCharacterConfig();
-                CharacterConfig.IsNew = false;
+                WindowManager.CloseDialogsNow<ConfirmImportCharacterDialog>();
             }
 
+            // 讀不懂時也要明確設 null，不可沿用上一個角色的設定。
+            CharacterConfig? config = CharacterManager.GetCharacterConfig(_services.PlayerState.ContentId);
+            CharacterConfig = config;
+            if (config is null)
+            {
+                _services.Chat.PrintError(
+                    $"[Better Mount Roulette] 讀不懂這個角色的設定檔（{CharacterManager.UnreadableFileName}），"
+                    + "坐騎隨機暫時改用遊戲原本的；原檔沒有更動，修正或移走該檔後重新登入即可。");
+            }
+            else if (config.IsNew && Configuration.CharacterConfigs.ContainsKey(Configuration.DUMMY_LEGACY_CONFIG_ID))
+            {
+                ImportCharacterConfig();
+                config.IsNew = false;
+            }
+
+            _services.Framework.Update -= OnFrameworkUpdate;
             _services.Framework.Update += OnFrameworkUpdate;
+        }
+    }
+
+    // 從載入流程的 RunOnTick 進來：Task 被丟掉，例外不在這裡記就只剩 GC 時一行不帶插件名的 log。
+    [SuppressMessage("Design", "CA1031", Justification = "Fire-and-forget task; the failure is logged here instead of going unobserved")]
+    private void OnLoginAtLoad()
+    {
+        try
+        {
+            OnLogin(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _services.PluginLog.Error(ex, "載入時套用目前角色的設定失敗");
         }
     }
 
@@ -200,6 +231,7 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
             string fullCommand = (command.ParentCommand + " " + command.CommandName).Trim();
             commands.Add(fullCommand, command);
             command.Plugin = this;
+            command.Services = _services;
             command.FullCommand = (COMMAND_TEXT + " " + command.ParentCommand).Trim();
         }
 
@@ -220,7 +252,7 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
                 // TODO: dispose managed state (managed objects)
             }
 
-            SaveConfig(Configuration);
+            SaveOnUnload();
 
             if (_services != null)
             {
@@ -238,6 +270,29 @@ public sealed class BetterMountRoulettePlugin : IDalamudPlugin
             // TODO: free unmanaged resources (unmanaged objects) and override finalizer
             // TODO: set large fields to null
             _disposedValue = true;
+        }
+    }
+
+    // 存檔失敗不可中斷後面的收 hook（沒收＝卸載後 detour 指向已卸載的組件）；建構子中途失敗時欄位可能是 null。
+    [SuppressMessage("Design", "CA1031", Justification = "Unload must continue to hook disposal")]
+    private void SaveOnUnload()
+    {
+        try
+        {
+            CharacterManager?.SaveCurrentCharacterConfig();
+        }
+        catch (Exception ex)
+        {
+            _services?.PluginLog.Warning(ex, "卸載時儲存角色設定失敗");
+        }
+
+        try
+        {
+            SaveConfig(Configuration);
+        }
+        catch (Exception ex)
+        {
+            _services?.PluginLog.Warning(ex, "卸載時儲存插件設定失敗");
         }
     }
 

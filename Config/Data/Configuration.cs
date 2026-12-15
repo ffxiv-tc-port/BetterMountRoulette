@@ -6,6 +6,7 @@ using Newtonsoft.Json;
 
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 
 internal sealed class Configuration : IPluginConfiguration
 {
@@ -49,6 +50,19 @@ internal sealed class Configuration : IPluginConfiguration
     public static Configuration Init()
     {
         return new Configuration { Version = CONFIG_VERSION, NewCharacterHandling = NewCharacterHandlingModes.BLANK };
+    }
+
+    // 讀檔後、遷移前呼叫一次：檔案明寫 null 會蓋掉欄位預設值；之後一律當作不是 null。
+    public void FillMissing()
+    {
+        EnabledMounts ??= [];
+        DefaultGroupName ??= DEFAULT_GROUP_NAME;
+        Groups = MountGroup.FillMissing(Groups);
+        CharacterConfigs ??= [];
+        foreach (ulong id in CharacterConfigs.Where(x => x.Value is null).Select(x => x.Key).ToList())
+        {
+            _ = CharacterConfigs.Remove(id);
+        }
     }
 
     public static class NewCharacterHandlingModes

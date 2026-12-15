@@ -5,6 +5,8 @@ using BetterMountRoulette.Config.Data;
 using BetterMountRoulette.Util;
 
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
+using Dalamud.Interface.Components;
 
 using System;
 using System.Collections.Generic;
@@ -17,10 +19,27 @@ internal sealed class MountGroupPage
     private string? _currentMountGroup;
     private MountGroupPageEnum _mode = MountGroupPageEnum.Settings;
 
+    // _rawNameFilter is the input buffer, _nameFilter the trimmed value actually used for
+    // filtering. Keeping them separate is what lets the user type a trailing space.
+    private string _rawNameFilter = "";
+    private string _nameFilter = "";
+    private List<MountData>? _filteredMounts;
+    private (int UnlockedCount, string Text) _lastFilter;
+
+    // Runtime-only UI state; never written to the config file.
+    private SelectionFilter _selectionFilter = SelectionFilter.All;
+
     private enum MountGroupPageEnum
     {
         Settings,
         Mounts
+    }
+
+    private enum SelectionFilter
+    {
+        All,
+        Selected,
+        Unselected,
     }
 
     internal MountGroupPage(BetterMountRoulettePlugin plugin, PluginServices services)
@@ -69,10 +88,25 @@ internal sealed class MountGroupPage
         {
             ImGui.EndDisabled();
             isMountsOpen = true;
-            int pages = MountRenderer.GetPageCount(_plugin.MountRegistry.UnlockedMountCount);
+
+            if (unlockedMounts.Count > 0)
+            {
+                DrawNameFilter();
+                ImGui.SameLine();
+                DrawSelectionFilter();
+            }
+
+            List<MountData> filteredAndUnlockedMounts = ApplySelectionFilter(
+                ApplyFilterAndGetFilteredMounts(unlockedMounts),
+                group);
+
+            int pages = MountRenderer.GetPageCount(filteredAndUnlockedMounts.Count);
             if (pages == 0)
             {
-                ImGui.Text("請至少解鎖一隻坐騎。"u8);
+                ImGui.Text(
+                    unlockedMounts.Count == 0
+                        ? "請至少解鎖一隻坐騎。"u8
+                        : "沒有符合篩選條件的坐騎。"u8);
             }
             else if (ImGui.BeginTabBar("mount_pages"u8))
             {
@@ -80,7 +114,7 @@ internal sealed class MountGroupPage
                 {
                     if (ImGui.BeginTabItem(StringCache.Pages[page , () => $"{page}" ]))
                     {
-                        RenderMountListPage(page, group, unlockedMounts);
+                        RenderMountListPage(page, group, filteredAndUnlockedMounts);
                         ImGui.EndTabItem();
                     }
                 }
@@ -112,11 +146,104 @@ internal sealed class MountGroupPage
         }
     }
 
-    private void RenderMountListPage(int page, MountGroup group, List<MountData> unlockedMounts)
+    private void DrawNameFilter()
     {
-        _mountRenderer.RenderPage(unlockedMounts, group, page);
+        ImGui.SetNextItemWidth(ControlHelper.FontScaled(250));
+        if (ImGui.InputTextWithHint("###nameFilter"u8, "搜尋名稱…"u8, ref _rawNameFilter, 100))
+        {
+            _nameFilter = _rawNameFilter.Trim();
+        }
 
-        int currentPage = page;
+        ImGui.SameLine();
+        if (ImGuiComponents.IconButton(FontAwesomeIcon.FilterCircleXmark))
+        {
+            _rawNameFilter = "";
+            _nameFilter = "";
+        }
+
+        ControlHelper.Tooltip("清除名稱篩選"u8);
+    }
+
+    private void DrawSelectionFilter()
+    {
+        ImGui.SetNextItemWidth(ControlHelper.FontScaled(100));
+        if (ImGui.BeginCombo("##selectionFilter"u8, SelectionFilterText(_selectionFilter)))
+        {
+            ComboItem(SelectionFilter.All, ref _selectionFilter);
+            ComboItem(SelectionFilter.Selected, ref _selectionFilter);
+            ComboItem(SelectionFilter.Unselected, ref _selectionFilter);
+
+            ImGui.EndCombo();
+        }
+
+        ControlHelper.Tooltip("依是否已選取篩選坐騎"u8);
+
+        static void ComboItem(SelectionFilter value, ref SelectionFilter selectedValue)
+        {
+            if (ImGui.Selectable(SelectionFilterText(value), value == selectedValue))
+            {
+                selectedValue = value;
+            }
+        }
+
+        static ReadOnlySpan<byte> SelectionFilterText(SelectionFilter filter)
+        {
+            return filter switch
+            {
+                SelectionFilter.Selected => "已選取"u8,
+                SelectionFilter.Unselected => "未選取"u8,
+                _ => "全部"u8,
+            };
+        }
+    }
+
+    // Deliberately uncached: selection changes on every click, and the confirm dialog
+    // captures the returned list, so it must never be mutated after being handed out.
+    private List<MountData> ApplySelectionFilter(List<MountData> mounts, MountGroup group)
+    {
+        if (_selectionFilter == SelectionFilter.All)
+        {
+            return mounts;
+        }
+
+        bool wantSelected = _selectionFilter == SelectionFilter.Selected;
+        List<MountData> result = new(mounts.Count);
+        foreach (MountData mount in mounts)
+        {
+            if (MountRenderer.IsSelected(group, mount.ID) == wantSelected)
+            {
+                result.Add(mount);
+            }
+        }
+
+        return result;
+    }
+
+    private List<MountData> ApplyFilterAndGetFilteredMounts(List<MountData> unlockedMounts)
+    {
+        if (string.IsNullOrEmpty(_nameFilter))
+        {
+            return unlockedMounts;
+        }
+
+        if (_filteredMounts is null
+            || unlockedMounts.Count != _lastFilter.UnlockedCount
+            || !_nameFilter.Equals(_lastFilter.Text, StringComparison.OrdinalIgnoreCase))
+        {
+            _filteredMounts = unlockedMounts
+                .Where(mountData => mountData.Name.ExtractText().Contains(_nameFilter, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        _lastFilter = (UnlockedCount: unlockedMounts.Count, Text: _nameFilter);
+
+        return _filteredMounts;
+    }
+
+    private void RenderMountListPage(int page, MountGroup group, List<MountData> unlockedAndFilteredMounts)
+    {
+        _mountRenderer.RenderPage(unlockedAndFilteredMounts, group, page);
+
         (bool Select, int? Page)? maybeInfo = null;
 
         Button("全部選取"u8, ref maybeInfo, (true, null));
@@ -132,8 +259,13 @@ internal sealed class MountGroupPage
             string selectText = info.Select ? "選取" : "取消選取";
             string pageInfo = (info.Page, info.Select) switch
             {
-                (null, true) => "目前未選取的坐騎",
-                (null, false) => "目前已選取的坐騎",
+                (null, _) when _selectionFilter != SelectionFilter.All => DescribeActiveFilters(),
+                (null, true) => string.IsNullOrEmpty(_nameFilter)
+                    ? "目前未選取的坐騎"
+                    : $"符合「{_nameFilter}」的坐騎",
+                (null, false) => string.IsNullOrEmpty(_nameFilter)
+                    ? "目前已選取的坐騎"
+                    : $"符合「{_nameFilter}」的坐騎",
                 _ => "目前頁面上的坐騎",
             };
 
@@ -141,10 +273,18 @@ internal sealed class MountGroupPage
                 "確定嗎？",
                 $"確定要{selectText}所有{pageInfo}嗎？",
                 () => MountRenderer.Update(
-                    _plugin.MountRegistry.GetUnlockedMounts(),
+                    unlockedAndFilteredMounts,
                     group,
                     info.Select,
                     info.Page));
+        }
+
+        string DescribeActiveFilters()
+        {
+            string selection = _selectionFilter == SelectionFilter.Selected ? "目前已選取" : "目前未選取";
+            return string.IsNullOrEmpty(_nameFilter)
+                ? $"{selection}的坐騎"
+                : $"符合「{_nameFilter}」且{selection}的坐騎";
         }
 
         static void Button(ReadOnlySpan<byte> label, ref (bool, int?)? maybeInfo, (bool, int?) value)
@@ -332,7 +472,8 @@ internal sealed class MountGroupPage
         }
 
         ImGui.SameLine();
-        ImGui.BeginDisabled(!characterConfig.HasNonDefaultGroups);
+        bool deleteDisabled = !characterConfig.HasNonDefaultGroups;
+        ImGui.BeginDisabled(deleteDisabled);
         if (ImGui.Button("刪除"))
         {
             _plugin.WindowManager.Confirm(
@@ -343,6 +484,10 @@ internal sealed class MountGroupPage
         }
 
         ImGui.EndDisabled();
+        if (deleteDisabled)
+        {
+            ControlHelper.Tooltip("至少要保留一個群組，只剩一個時不能刪除。"u8);
+        }
 
         return characterConfig.GetMountGroup(_currentMountGroup)!;
 
